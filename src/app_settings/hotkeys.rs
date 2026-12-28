@@ -691,14 +691,9 @@ impl<'de> Deserialize<'de> for HotkeyBinding {
 }
 
 impl Default for HotkeyBinding {
-    /// Option on macOS, Left Alt on Windows, Alt+Space on Linux, and
+    /// Option on macOS, Ctrl+Shift+F10 on Windows, Alt+Space on Linux, and
     /// Ctrl+Alt+Space on GNOME, whose window menu takes Alt+Space (#723), and
     /// on KDE Plasma, whose KRunner does (#898).
-    ///
-    /// Windows takes one modifier alone, and the left Alt sits under the
-    /// thumb where the Mac's Option does (#2278). It is the left one only:
-    /// Windows sends AltGr as a synthesized Left Ctrl plus Right Alt, and a
-    /// shortcut that took either Alt would press on every AltGr character.
     fn default() -> Self {
         #[cfg(target_os = "macos")]
         let binding = Self {
@@ -706,13 +701,7 @@ impl Default for HotkeyBinding {
             key: None,
         };
         #[cfg(target_os = "windows")]
-        let binding = Self {
-            modifiers: HotkeyModifiers {
-                option: Some(ModifierSide::Left),
-                ..HotkeyModifiers::default()
-            },
-            key: None,
-        };
+        let binding = Self::hex2_chord("f10");
         #[cfg(target_os = "linux")]
         let binding =
             Self::linux_dictation_default(crate::linux::portal::desktop_takes_alt_space());
@@ -721,6 +710,18 @@ impl Default for HotkeyBinding {
 }
 
 impl HotkeyBinding {
+    #[cfg(windows)]
+    fn hex2_chord(key: &str) -> Self {
+        Self::chord(
+            HotkeyModifiers {
+                control: Some(ModifierSide::Either),
+                shift: Some(ModifierSide::Either),
+                ..HotkeyModifiers::default()
+            },
+            key,
+        )
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) fn linux_dictation_default(alt_space_taken: bool) -> Self {
         if alt_space_taken {
@@ -739,7 +740,7 @@ impl HotkeyBinding {
         }
     }
 
-    /// Option-Shift-V on macOS; Ctrl+Alt+V elsewhere.
+    /// Option-Shift-V on macOS, Ctrl+Shift+F7 on Windows, Ctrl+Alt+V on Linux.
     pub fn paste_last_default() -> Self {
         #[cfg(target_os = "macos")]
         let binding = Self {
@@ -753,7 +754,9 @@ impl HotkeyBinding {
                 label: "V".into(),
             }),
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let binding = Self::hex2_chord("f7");
+        #[cfg(target_os = "linux")]
         let binding = Self::chord(HotkeyModifiers::control_option(), "v");
         binding
     }
@@ -778,7 +781,9 @@ impl HotkeyBinding {
                 label: "S".into(),
             }),
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let binding = Self::hex2_chord("f8");
+        #[cfg(target_os = "linux")]
         let binding = Self::chord(HotkeyModifiers::default(), "f9");
         binding
     }

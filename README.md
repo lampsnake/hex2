@@ -1,3 +1,49 @@
+# Hex 2 for Windows x64
+
+Experimental fork of [Hex 3.9.1](https://github.com/anomalyco/hex/tree/v3.9.1).
+Press **Ctrl+Shift+F10** for dictation. TinyASR runs locally on CPU after recording.
+Russian is selected initially; English and Ukrainian are also available.
+This build uses its own profile at `D:\Hex2\profile` and disables automatic updates
+and login startup. It does not import your original Hex data.
+
+### Build from source
+
+Use a private `D:\Hex2` folder on NTFS. Before launching, open the profile
+folder's Properties → Security → Advanced. Disable inheritance, convert inherited
+entries to explicit permissions, and keep full access only for your account,
+SYSTEM and Administrators. Verify effective access: the folder stores history
+and a local API token. The upstream CI workflows do not provision the adjacent
+TinyASR checkout; these instructions cover a local build.
+
+Install Rust stable MSVC x64,
+Visual Studio 2022 C++ tools, Windows SDK, CMake 3.31 and Vulkan SDK
+with SPIRV-Headers and shader tools. In a fresh PowerShell session:
+
+```powershell
+git clone -b hex2 https://github.com/lampsnake/hex2.git D:\Hex2\source
+git clone https://github.com/dkaraush/tinyasr.git D:\Hex2\tinyasr
+git -C D:\Hex2\tinyasr checkout --detach 39021c5372df3d311c9968583c60331e03ab097b
+cd D:\Hex2\source
+$env:CARGO_HOME = 'D:\Hex2\cargo'
+$env:CARGO_TARGET_DIR = 'D:\Hex2\target'
+$env:TEMP = $env:TMP = $env:LOCALAPPDATA = 'D:\Hex2\tmp'
+$env:HEX_LOCAL_BUILD = '1'
+$env:CMAKE_PREFIX_PATH = $env:VULKAN_SDK
+New-Item -ItemType Directory -Force D:\Hex2\tmp,D:\Hex2\profile
+cargo build --release --locked
+D:\Hex2\target\release\hex.exe model check
+```
+
+Launch `D:\Hex2\target\release\hex.exe` outside the build shell. Keep the profile
+private: it can contain dictation history. The integration test expects a
+16 kHz mono PCM WAV of “Сегодня хорошая погода” at `D:\Hex2\test.wav`.
+
+Upstream Hex code retains its [MIT notice](LICENSE). The linked application
+includes [TinyASR code and models](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b)
+(`en-ru-uk.tzf.gz`, `silero_vad.onnx.gz`). Distribution of the combined
+program is subject to [GPL-3.0-or-later](https://github.com/dkaraush/tinyasr/blob/39021c5372df3d311c9968583c60331e03ab097b/LICENSE).
+The following documentation describes upstream Hex.
+
 # Hex
 
 <a href="https://opencode.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://opencode.ai/brand/badges/opencode-built-with-g-dark-20.svg"><img alt="Built with OpenCode" src="https://opencode.ai/brand/badges/opencode-built-with-g-light-20.svg" height="20" /></picture></a>

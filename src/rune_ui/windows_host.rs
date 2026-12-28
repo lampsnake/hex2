@@ -283,10 +283,9 @@ pub(super) fn focused_application_known() -> bool {
     true
 }
 
-/// The current-user Run key and StartupApproved override are the source of
-/// truth, never `settings.json`.
+/// Hex 2 has no startup registration.
 pub(super) fn launch_at_login() -> Option<Result<LoginItemStatus, String>> {
-    Some(Ok(crate::windows::login_item::status()))
+    None
 }
 
 pub(super) fn set_launch_at_login(enabled: bool) -> Result<LoginItemStatus, String> {

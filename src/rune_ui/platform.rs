@@ -151,7 +151,7 @@ impl Capabilities {
         meetings: true,
         calendar: false,
         permissions: false,
-        launch_at_login: true,
+        launch_at_login: false,
         dock_icon: false,
         listener_control: true,
         terminal_paste: false,
@@ -969,6 +969,10 @@ impl Difference {
 
 #[cfg(test)]
 const DIFFERENCES: &[(&str, Difference)] = &[
+    (
+        "launch_at_login",
+        Difference::OsPattern("Hex 2 runs only on demand alongside the installed Windows app"),
+    ),
     (
         "calendar",
         Difference::OsPattern("EventKit; there is no cross-platform calendar source"),

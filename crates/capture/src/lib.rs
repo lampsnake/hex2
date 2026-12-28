@@ -2,7 +2,7 @@ use dirs as _;
 
 pub use scrawl_router::{
     AutoSend, OfferRule, Router, RouterConfig, RouterDirs, RuleKind, UndoReport, Undone, bundle,
-    config, delivery, env, model, opencode, router_config_from_scrawl, routing,
+    config, delivery, env, model, opencode, router_config_from_scrawl, routing, user_dirs,
 };
 
 pub mod agent_context;

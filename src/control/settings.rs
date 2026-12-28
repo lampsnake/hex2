@@ -1043,6 +1043,7 @@ mod tests {
                     code: 96,
                     label: "F5".into(),
                 }),
+                "f10" => Ok(HotkeyKey::named("f10")),
                 "left" => Ok(HotkeyKey {
                     code: 123,
                     label: "Left".into(),

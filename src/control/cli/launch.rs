@@ -139,7 +139,8 @@ fn start_reply() -> ControlReply {
     // progress. Asked before the spawn, because that is the launch it
     // describes.
     #[cfg(target_os = "windows")]
-    let legacy_handoff = crate::updater::legacy::will_take_over();
+    let legacy_handoff =
+        !crate::app_paths::is_local_build() && crate::updater::legacy::will_take_over();
     #[cfg(not(target_os = "windows"))]
     let legacy_handoff = false;
     #[cfg(target_os = "windows")]

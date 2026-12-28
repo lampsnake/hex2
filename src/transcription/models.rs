@@ -48,6 +48,7 @@ pub enum TranscriptionModelId {
     ParakeetUltra,
     Nemotron35Asr,
     GigaAmV3,
+    TinyAsrEnRuUk,
     NbWhisperMedium,
     KbWhisperMedium,
     GraniteSpeech5,
@@ -89,6 +90,7 @@ impl TranscriptionModelId {
             Self::ParakeetUltra => "parakeet_ultra",
             Self::Nemotron35Asr => "nemotron_3_5_asr",
             Self::GigaAmV3 => "gigaam_v3",
+            Self::TinyAsrEnRuUk => "tinyasr_en_ru_uk",
             Self::NbWhisperMedium => "nb_whisper_medium",
             Self::KbWhisperMedium => "kb_whisper_medium",
             Self::GraniteSpeech5 => "granite_speech_5",
@@ -132,6 +134,7 @@ impl FromStr for TranscriptionModelId {
             "parakeet_ultra" => Ok(Self::ParakeetUltra),
             "nemotron_3_5_asr" => Ok(Self::Nemotron35Asr),
             "gigaam_v3" => Ok(Self::GigaAmV3),
+            "tinyasr_en_ru_uk" => Ok(Self::TinyAsrEnRuUk),
             "nb_whisper_medium" => Ok(Self::NbWhisperMedium),
             "kb_whisper_medium" => Ok(Self::KbWhisperMedium),
             "granite_speech_5" => Ok(Self::GraniteSpeech5),
@@ -178,6 +181,20 @@ struct VerificationReceipt {
 pub struct TranscriptionSelection {
     pub model: TranscriptionModelId,
     pub language: String,
+}
+
+impl TranscriptionSelection {
+    /// Hex 2 starts with built-in Russian dictation regardless of the UI locale.
+    pub(crate) fn for_new_profile() -> Self {
+        if cfg!(windows) {
+            Self {
+                model: TranscriptionModelId::TinyAsrEnRuUk,
+                language: "ru".into(),
+            }
+        } else {
+            recommended_selection(&crate::desktop::i18n::preferred_language())
+        }
+    }
 }
 
 impl Default for TranscriptionSelection {
@@ -472,7 +489,7 @@ pub fn max_audio_chunk_samples(architecture: &str, max_audio_ms: i64) -> Option<
 
 pub fn model_path(model: &ModelDefinition) -> Result<PathBuf> {
     let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} is managed by macOS and has no model path", model.name);
+        bail!("{} has no separate model path", model.name);
     };
     let managed = models_dir()?.join(artifact.local_name());
     // A catalog model another app downloaded (one already in use, or an
@@ -501,6 +518,7 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
     #[cfg(not(target_os = "macos"))]
     let _ = language;
     match &model.runtime {
+        ModelRuntime::TinyAsr => true,
         ModelRuntime::Gguf(artifact) => model_path(model)
             .and_then(|path| Ok(fs::metadata(path)?.len() == artifact.bytes))
             .unwrap_or(false),
@@ -566,7 +584,7 @@ pub fn remove_installed(model: &ModelDefinition) -> Result<()> {
         return super::custom_models::remove(id);
     }
     if !model.runtime.is_gguf() {
-        bail!("{} is managed by macOS and cannot be deleted", model.name);
+        bail!("{} cannot be deleted separately", model.name);
     }
     let path = model_path(model)?;
     // A found file is only forgotten.
@@ -738,7 +756,7 @@ pub fn download_with_stage_progress(
     stage: &AtomicU8,
 ) -> Result<PathBuf> {
     let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} is installed and managed by macOS", model.name);
+        bail!("{} does not require a download", model.name);
     };
     // An import has nothing to download: Hex checks its own copy. A catalog
     // model another app already downloaded is checked and used where it is.
@@ -1050,6 +1068,53 @@ mod tests {
     use super::*;
 
     static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    #[cfg(windows)]
+    fn hex2_new_profile_uses_local_russian_and_keeps_gigaam() {
+        let selection = crate::app_settings::AppSettings::default().transcription;
+        assert_eq!(selection.model.as_str(), "tinyasr_en_ru_uk");
+        assert_eq!(selection.language, "ru");
+        assert_eq!(
+            selection
+                .model
+                .as_str()
+                .parse::<TranscriptionModelId>()
+                .unwrap(),
+            selection.model
+        );
+        let model = validate(&selection).unwrap();
+        assert!(is_installed(&model, "ru"));
+        for id in [selection.model, TranscriptionModelId::GigaAmV3] {
+            assert!(picker_models("ru").iter().any(|(m, _)| m.id == id));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn hex2_offline_clip_and_silence() {
+        use crate::transcription::local_transcriber::{LocalTranscriber, read_wav_for_parakeet};
+        let selection = crate::app_settings::AppSettings::default().transcription;
+        assert_eq!(selection.model.as_str(), "tinyasr_en_ru_uk");
+        let mut model = LocalTranscriber::load(&selection).unwrap();
+        assert_eq!(model.backend().kind, "cpu");
+        assert!(!model.supports_streaming());
+        let samples = read_wav_for_parakeet(Path::new("D:/Hex2/test.wav")).unwrap();
+        for samples in [vec![], vec![0.0; 32000]] {
+            assert!(model.transcribe_clip(samples).unwrap().is_empty());
+        }
+        use crate::transcription::engine::{Source, TranscriptionEngine};
+        let engine = TranscriptionEngine::start(model).unwrap();
+        assert!(engine.begin_pause_chunks().is_none());
+        let heard = engine
+            .finish_with_ocr(None, None, samples, Default::default())
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(heard.source, Source::Offline);
+        assert_eq!(heard.model, Some(selection.model));
+        assert!(heard.text.to_lowercase().contains("погод"), "{heard:?}");
+    }
 
     /// A five-byte artifact whose checksum is `sha256("hello")`.
     const FIXTURE_ARTIFACT: GgufArtifact = GgufArtifact {
@@ -1399,7 +1464,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                ModelRuntime::AppleSpeech | ModelRuntime::TinyAsr => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1438,7 +1503,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                ModelRuntime::AppleSpeech | ModelRuntime::TinyAsr => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1466,7 +1531,7 @@ mod tests {
             .filter(|model| model.streams)
             .map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.variant.to_string(),
-                ModelRuntime::AppleSpeech => panic!("a streaming model has a GGUF artifact"),
+                _ => panic!("a streaming model has a GGUF artifact"),
             })
             .collect::<Vec<_>>();
         assert_eq!(

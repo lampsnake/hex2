@@ -4,7 +4,10 @@
 /// The mark's edge, in pixels.
 pub(crate) const SIZE: u32 = 32;
 /// The white Hex mark, raw 32×32 RGBA.
+#[cfg(not(windows))]
 const RGBA: &[u8] = include_bytes!("../../resources/windows/tray-32.rgba");
+#[cfg(windows)]
+const RGBA: &[u8] = include_bytes!("../../resources/windows/tray2-32.rgba");
 
 /// The tray mark for a light panel or taskbar: the white mark on a dark one,
 /// the same shape in black on a light one.

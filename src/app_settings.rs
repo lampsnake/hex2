@@ -551,7 +551,7 @@ impl Default for AppSettings {
             extra_dictation_hotkeys: Vec::new(),
             terminal_paste_hotkey: None,
             show_dock_icon: true,
-            transcription: default_transcription(),
+            transcription: TranscriptionSelection::for_new_profile(),
             chinese_script: ChineseScript::default(),
             cjk_spacing: chinese::default_cjk_spacing(),
             clean_up_what_i_say: dictation_defaults::default_clean_up_what_i_say(),
@@ -619,18 +619,13 @@ impl KeyboardModelChoice {
         }
         let model = crate::transcription::models::validate(&selection)?;
         match model.runtime {
-            crate::transcription::models::ModelRuntime::Gguf(_) => Ok(()),
+            crate::transcription::models::ModelRuntime::Gguf(_)
+            | crate::transcription::models::ModelRuntime::TinyAsr => Ok(()),
             crate::transcription::models::ModelRuntime::AppleSpeech => {
                 Err(eyre!("{} can't be switched to by input source", model.name))
             }
         }
     }
-}
-
-/// A new install starts with the model recommended for the person's
-/// language, so first-run setup can download it without asking.
-fn default_transcription() -> TranscriptionSelection {
-    crate::transcription::models::recommended_selection(&crate::desktop::i18n::preferred_language())
 }
 
 impl AppSettings {
@@ -706,7 +701,7 @@ impl AppSettings {
         #[cfg_attr(not(hex_capture), allow(unused_mut))]
         let mut settings = Self::load_from(&path)?;
         #[cfg(hex_capture)]
-        {
+        if !cfg!(windows) {
             let base = settings.clone();
             let read = |path: PathBuf| fs::read(path).ok();
             let engine = read(scrawl_capture::handoff::default_config_path());
@@ -1548,6 +1543,24 @@ pub fn exists() -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn hex2_windows_shortcuts_do_not_claim_hex_defaults() {
+        let settings = AppSettings::default();
+        let binding = crate::windows::input::WindowsHotkey::from(&settings.dictation_hotkey);
+        assert!(binding.validate().is_ok());
+        assert_eq!(binding.key.as_deref(), Some("f10"));
+        assert_eq!(binding.control, Some(ModifierSide::Either));
+        assert_eq!(binding.shift, Some(ModifierSide::Either));
+        assert_eq!(binding.alt, None);
+        assert_eq!(
+            settings.paste_last_hotkey.unwrap().key.unwrap().name(),
+            "f7"
+        );
+        #[cfg(hex_capture)]
+        assert_eq!(settings.capture.hotkey.key.unwrap().name(), "f8");
+    }
+
     /// GNOME's window menu and KDE's KRunner take Alt+Space, so new setups
     /// there dictate with Ctrl+Alt+Space; it shares no key with Paste last or
     /// Annotate.
@@ -2016,7 +2029,7 @@ mod tests {
                 shift: Some(ModifierSide::Either),
                 ..HotkeyModifiers::default()
             },
-            key: Some(HotkeyKey::named("f7")),
+            key: Some(HotkeyKey::named("f6")),
         };
         settings.second_dictation_hotkey = Some(keyed.clone());
         assert_eq!(
@@ -3213,6 +3226,7 @@ mod tests {
         let mut settings = AppSettings {
             show_dock_icon: false,
             microphone: Some("Test microphone".into()),
+            transcription: TranscriptionSelection::default(),
             ..Default::default()
         };
         settings.remember_transcription(french.clone());
@@ -3301,6 +3315,7 @@ mod tests {
     #[test]
     fn invalid_remembered_languages_are_not_offered_by_model_switching() {
         let mut settings = AppSettings {
+            transcription: TranscriptionSelection::default(),
             transcription_recents: vec![
                 TranscriptionSelection {
                     model: TranscriptionModelId::ParakeetV2,

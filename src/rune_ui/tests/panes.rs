@@ -117,7 +117,7 @@ fn settings_rows_follow_each_os() {
 
     let mut windows = runtime("windows-settings", true, TALL_SIZE);
     open_advanced(&mut windows, Pane::General);
-    assert!(present(&windows, "launch-at-login"));
+    assert!(!present(&windows, "launch-at-login"));
     assert!(present(&windows, "toggle-listening"));
     assert!(present(&windows, "speech-engine"));
     assert!(!present(&windows, "dock-icon"));

@@ -1281,13 +1281,14 @@ mod tests {
     #[test]
     fn choosing_an_unsupported_language_uses_an_installed_model_or_opens_the_picker() {
         let mut ui = ui_with_installed_model();
+        let original_language = language(&ui).to_owned();
         choose_language(&mut ui, "zh");
         assert!(ui.is_modal(Modal::Picker));
         assert_eq!(language(&ui), "zh");
         assert!(matches!(&ui.service, super::super::Service::Fixture(sent) if sent.is_empty()));
 
         close(&mut ui);
-        assert_eq!(language(&ui), "en");
+        assert_eq!(language(&ui), original_language);
 
         ui.picker.installed = Some(vec![
             TranscriptionModelId::ParakeetUnifiedEnglish,

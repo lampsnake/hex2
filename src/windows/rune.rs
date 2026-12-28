@@ -83,6 +83,7 @@ pub(crate) enum Request {
     ReloadSettings,
     /// The tray's Enable / Disable Hex.
     ToggleListening,
+    Dictate,
     /// The tray's Paste last dictation, into the app its menu covered.
     PasteLast,
     /// The window's Quit Hex: stop the listener, then end the app.
@@ -197,9 +198,6 @@ pub fn open(event_path: PathBuf, shutdown: &'static AtomicBool, start_hidden: bo
     // after the loop. Hex does: the teardown below stops a meeting recording
     // and joins its workers.
     rune::orderly_exit();
-    if let Err(error) = crate::windows::login_item::follow_current_version() {
-        tracing::warn!(%error, "could not point Launch at login at this version of Hex");
-    }
     let Some(instance) = crate::windows::app::AppInstance::claim(start_hidden)? else {
         return Ok(());
     };
@@ -500,7 +498,7 @@ fn run_runtime(
             tray_dictation_audio = dictation_audio;
             let view = tray_view_for(&published, dictation_audio);
             if tray_view.as_ref() != Some(&view) {
-                tray.set_tooltip(view.tooltip());
+                tray.set_tooltip(view.tooltip().replace("Hex", "Hex 2"));
                 tray.set_menu(view.menu());
                 tray_view = Some(view);
             }
@@ -942,8 +940,8 @@ fn create_tray(window: rune::AppHandle<Ui>) -> Result<rune::Tray> {
         tray_icon::pixels(taskbar_is_light()),
     );
     let view = TrayView::default();
-    let spec = rune::TraySpec::new("hex", "Hex", icon)
-        .tooltip(view.tooltip())
+    let spec = rune::TraySpec::new("hex2", "Hex 2", icon)
+        .tooltip(view.tooltip().replace("Hex", "Hex 2"))
         .menu(view.menu());
     let tray = rune::Tray::new(spec, move |event| match event {
         // Left click shows the window; right click opens the menu.
@@ -985,6 +983,7 @@ fn create_tray(window: rune::AppHandle<Ui>) -> Result<rune::Tray> {
                 let published = runtime.published();
                 let request = match command {
                     TrayCommand::PasteLast => Request::PasteLast,
+                    TrayCommand::Dictate => Request::Dictate,
                     TrayCommand::ToggleListening => Request::ToggleListening,
                     TrayCommand::UseModel(model) => {
                         let Some(published) = published else { return };

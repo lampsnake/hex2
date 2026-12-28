@@ -489,7 +489,7 @@ pub fn imported() -> Vec<Imported> {
             definition: ModelRef::Custom(Arc::clone(&entry.definition)),
             architecture: match &entry.definition.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.architecture,
-                ModelRuntime::AppleSpeech => "",
+                ModelRuntime::AppleSpeech | ModelRuntime::TinyAsr => "",
             },
             sha256: entry.manifest.sha256.clone(),
             source: entry.manifest.source.clone(),
@@ -567,7 +567,9 @@ pub fn fallback() -> TranscriptionSelection {
     let recommended = super::models::recommended_selection(&language);
     let installed = |selection: &TranscriptionSelection| {
         let model = super::models::definition(selection.model);
-        model.available() && super::models::is_installed(&model, &selection.language)
+        model.runtime.is_gguf()
+            && model.available()
+            && super::models::is_installed(&model, &selection.language)
     };
     if installed(&recommended) {
         return recommended;

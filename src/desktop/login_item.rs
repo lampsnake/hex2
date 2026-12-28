@@ -1,6 +1,6 @@
 //! Launch at login. macOS registers the app with `SMAppService` through a
-//! worker thread, since ServiceManagement can block; Windows writes the
-//! current user's `Run` registry value (`windows_login_item`) and Linux the
+//! worker thread, since ServiceManagement can block; Hex 2 has no Windows
+//! startup registration and Linux uses the
 //! managed `anomaly.hex.desktop` XDG autostart entry (`linux/login_item`).
 //! Each platform's own record is the source of truth.
 
@@ -14,7 +14,7 @@ pub enum LoginItemStatus {
     RequiresApproval,
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn from_rune(status: rune::login_item::LoginItemStatus) -> LoginItemStatus {
     match status {
         rune::login_item::LoginItemStatus::Enabled => LoginItemStatus::Enabled,

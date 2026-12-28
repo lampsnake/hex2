@@ -9,7 +9,7 @@ use tracing_subscriber::fmt::writer::MakeWriterExt;
 /// Whether this is a local build (`HEX_LOCAL_BUILD=1`): made from a checkout
 /// for its owner's own machine, so it never checks for or offers updates.
 pub fn is_local_build() -> bool {
-    option_env!("HEX_LOCAL_BUILD") == Some("1")
+    cfg!(windows) || option_env!("HEX_LOCAL_BUILD") == Some("1")
 }
 
 /// Whether this is a macOS `Hex Test.app` build (`HEX_TEST_BUILD=1`), which
@@ -28,6 +28,27 @@ pub fn app_name() -> &'static str {
     }
 }
 
+#[cfg(windows)]
+use scrawl_capture::user_dirs::PROFILE;
+
+#[cfg(windows)]
+pub fn support_dir() -> Result<PathBuf> {
+    checked_profile(Path::new(PROFILE))
+}
+
+#[cfg(windows)]
+fn checked_profile(path: &Path) -> Result<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let meta = fs::symlink_metadata(path)
+        .map_err(|error| eyre!("cannot access Hex 2 profile {}: {error}", path.display()))?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(eyre!("invalid Hex 2 profile directory: {}", path.display()));
+    }
+    Ok(path.to_owned())
+}
+
+#[cfg(not(windows))]
 pub fn support_dir() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("HEX_APPLICATION_SUPPORT_DIR") {
         return Ok(path.into());
@@ -53,67 +74,23 @@ pub fn models_dir() -> Result<PathBuf> {
     machine_local(&MODELS, "models")
 }
 
-/// Where Hex Annotate writes new `.hexannotation` packages by default:
-/// `<support>/annotations`, except on Windows without an explicit
-/// `HEX_APPLICATION_SUPPORT_DIR`, where `%LOCALAPPDATA%\hex\annotations` keeps
-/// large screen-recording media out of Roaming Profiles.
+/// Keep all data in this profile, without importing a roaming installation.
 pub fn annotations_dir() -> Result<PathBuf> {
-    let roaming = support_dir()?.join("annotations");
-    Ok(match local_support_dir() {
-        Some(local) => move_once(&roaming, &local.join("annotations")),
-        None => roaming,
-    })
+    Ok(support_dir()?.join("annotations"))
 }
 
-/// `name` in the support folder, except on Windows, where logs and models
-/// belong to this computer: `%LOCALAPPDATA%\hex`, not the Roaming
-/// `%APPDATA%\hex`, which managed networks copy to a server at every sign-in.
-/// An older Hex's Roaming copy moves over once. While it can't (a running Hex
-/// holds its files), the Roaming copy keeps being used, so nothing downloads
-/// again.
 fn machine_local(cell: &std::sync::OnceLock<PathBuf>, name: &str) -> Result<PathBuf> {
     if let Some(path) = cell.get() {
         return Ok(path.clone());
     }
-    let roaming = support_dir()?.join(name);
-    let path = match local_support_dir() {
-        Some(local) => move_once(&roaming, &local.join(name)),
-        None => roaming,
-    };
+    let path = support_dir()?.join(name);
     Ok(cell.get_or_init(|| path).clone())
-}
-
-/// `%LOCALAPPDATA%\hex` on Windows, unless a data folder is chosen for this
-/// run (`HEX_APPLICATION_SUPPORT_DIR`); elsewhere none.
-fn local_support_dir() -> Option<PathBuf> {
-    if !cfg!(windows) || std::env::var_os("HEX_APPLICATION_SUPPORT_DIR").is_some() {
-        return None;
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .filter(|value| !value.is_empty())
-        .map(|local| PathBuf::from(local).join("hex"))
-}
-
-/// `local`, after moving `roaming` there if only `roaming` exists. A move that
-/// fails leaves `roaming` in place and in use.
-fn move_once(roaming: &Path, local: &Path) -> PathBuf {
-    if local.exists() || !roaming.exists() {
-        return local.to_path_buf();
-    }
-    let moved = local
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::rename(roaming, local));
-    match moved {
-        Ok(()) => local.to_path_buf(),
-        Err(_) => roaming.to_path_buf(),
-    }
 }
 
 /// Creates `directory` readable only by this user, and tightens it if an
 /// older Hex left it open. Tightening is best-effort: a folder Hex can't
 /// chmod (another owner, a mount that refuses it) is logged, never fatal.
-/// Windows folders already inherit the per-user `%APPDATA%` permissions.
+/// Windows folders inherit the private Hex 2 profile's permissions.
 pub fn create_private_dir(directory: &Path) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
     #[cfg(unix)]
@@ -212,26 +189,18 @@ fn user_config_dir() -> Result<PathBuf> {
     Ok(user_config_dir_in(&home, is_macos_test_build()))
 }
 
-/// The home folder. On Windows `USERPROFILE` names it, as `HOME` does
-/// elsewhere, so a copy of Hex launched with another profile folder (an
-/// isolated benchmark) reads that folder's config; `dirs::home_dir` asks the
-/// shell for the signed-in user's own folder instead. Every path Hex derives
-/// from the user's folders goes through these, as Annotate's engine does
-/// (`scrawl_router::user_dirs`).
+/// Keep personal commands and capture routing under the same home.
 pub fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|profile| !profile.is_empty()) {
-        return Some(profile.into());
-    }
+    return Some(PROFILE.into());
+    #[cfg(not(windows))]
     dirs::home_dir()
 }
 
-/// The roaming data folder: `APPDATA` on Windows, else `dirs::data_dir`.
 pub fn data_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(roaming) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
-        return Some(roaming.into());
-    }
+    return Some(PROFILE.into());
+    #[cfg(not(windows))]
     dirs::data_dir()
 }
 
@@ -239,9 +208,8 @@ pub fn data_dir() -> Option<PathBuf> {
 /// folder, and in a redirected Windows profile `Pictures` in that profile.
 pub fn pictures_dir() -> PathBuf {
     #[cfg(windows)]
-    if let Some(profile) = redirected_profile() {
-        return profile.join("Pictures");
-    }
+    return PathBuf::from(PROFILE).join("Pictures");
+    #[cfg(not(windows))]
     dirs::picture_dir()
         .or_else(|| home_dir().map(|home| home.join("Pictures")))
         .unwrap_or_else(|| PathBuf::from("Pictures"))
@@ -253,28 +221,11 @@ pub fn screenshots_dir() -> PathBuf {
     pictures_dir().join("Hex")
 }
 
-/// The Windows profile `USERPROFILE` names, when it is not the signed-in
-/// user's own: a copy of Hex launched with another profile folder (an
-/// isolated benchmark) keeps that profile's folders in use.
-#[cfg(windows)]
-fn redirected_profile() -> Option<PathBuf> {
-    let profile = home_dir()?;
-    let own = dirs::home_dir()?;
-    let name = |path: &Path| {
-        path.to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .to_string()
-    };
-    (!name(&profile).eq_ignore_ascii_case(&name(&own))).then_some(profile)
-}
-
-/// The Documents folder: `dirs::document_dir`, or `Documents` in a Windows
-/// profile `USERPROFILE` points to that is not the signed-in user's own.
+/// Documents under the application profile on Windows.
 pub fn document_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(profile) = redirected_profile() {
-        return Some(profile.join("Documents"));
-    }
+    return scrawl_capture::user_dirs::document_dir();
+    #[cfg(not(windows))]
     dirs::document_dir()
 }
 
@@ -284,9 +235,8 @@ pub fn document_dir() -> Option<PathBuf> {
 /// `Downloads` in that profile.
 pub fn downloads_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(profile) = redirected_profile() {
-        return Some(profile.join("Downloads"));
-    }
+    return scrawl_capture::user_dirs::download_dir();
+    #[cfg(not(windows))]
     dirs::download_dir().or_else(|| home_dir().map(|home| home.join("Downloads")))
 }
 
@@ -295,9 +245,8 @@ pub fn downloads_dir() -> Option<PathBuf> {
 /// profile.
 pub fn audio_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(profile) = redirected_profile() {
-        return Some(profile.join("Music"));
-    }
+    return Some(PathBuf::from(PROFILE).join("Music"));
+    #[cfg(not(windows))]
     dirs::audio_dir()
 }
 
@@ -310,39 +259,32 @@ fn user_config_dir_in(home: &std::path::Path, test_build: bool) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
-    fn an_older_roaming_folder_moves_to_the_local_one_once() {
-        let root = std::env::temp_dir().join(format!("hex-local-move-{}", std::process::id()));
-        let roaming = root.join("Roaming").join("hex").join("models");
-        let local = root.join("Local").join("hex").join("models");
-        fs::create_dir_all(&roaming).unwrap();
-        fs::write(roaming.join("model.gguf"), b"weights").unwrap();
-
-        assert_eq!(move_once(&roaming, &local), local);
-        assert_eq!(fs::read(local.join("model.gguf")).unwrap(), b"weights");
-        assert!(!roaming.exists());
-
-        // Later runs, and fresh installs, use the local folder as it is.
-        assert_eq!(move_once(&roaming, &local), local);
-        let fresh = root.join("Fresh").join("models");
-        assert_eq!(move_once(&root.join("none"), &fresh), fresh);
-        fs::remove_dir_all(root).unwrap();
+    fn hex2_missing_profile_is_an_error() {
+        let absent = std::env::temp_dir().join(format!("hex2-absent-{}", std::process::id()));
+        assert!(checked_profile(&absent).is_err());
+        assert!(checked_profile(&std::env::current_exe().unwrap()).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn a_move_that_fails_keeps_the_roaming_folder_in_use() {
-        let root = std::env::temp_dir().join(format!("hex-local-stay-{}", std::process::id()));
-        let roaming = root.join("Roaming").join("models");
-        fs::create_dir_all(&roaming).unwrap();
-        // A file where the local parent folder should be makes the move fail.
-        fs::write(root.join("Local"), b"").unwrap();
-
+    fn hex2_profile_is_local_and_isolated() {
+        let root = Path::new(r"D:\Hex2\profile");
+        assert_eq!(support_dir().unwrap(), root);
+        assert_eq!(models_dir().unwrap(), root.join("models"));
+        assert_eq!(logs_dir().unwrap(), root.join("logs"));
         assert_eq!(
-            move_once(&roaming, &root.join("Local").join("models")),
-            roaming
+            local_api_discovery_file().unwrap(),
+            root.join("local-api.json")
         );
-        assert!(roaming.exists());
-        fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            crate::app_settings::path().unwrap(),
+            root.join("settings.json")
+        );
+        assert_eq!(annotations_dir().unwrap(), root.join("annotations"));
+        assert!(personal_commands_workspace().unwrap().starts_with(root));
+        assert!(is_local_build());
     }
 
     #[cfg(unix)]

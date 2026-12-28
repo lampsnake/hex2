@@ -17,8 +17,11 @@ use crate::transcription::{pad_gguf_samples, requires_closing_mark, trailing_sil
 /// A word or segment's start and end (ms from the clip's start) and text.
 pub type TimedSpan = (i64, i64, String);
 
+mod session;
+use session::Session;
+
 pub struct LocalTranscriber {
-    session: OfflineGgufSession,
+    session: Session,
     selection: TranscriptionSelection,
     options: RunOptions,
     device_label: String,
@@ -90,6 +93,10 @@ pub(crate) fn device() -> TranscriptionDevice {
 
 pub fn install(selection: &TranscriptionSelection, canceled: &AtomicBool) -> Result<()> {
     let model = validate(selection)?;
+    if model.id == TranscriptionModelId::TinyAsrEnRuUk {
+        check_canceled(canceled)?;
+        return super::tinyasr::load().map(drop);
+    }
     let downloaded = AtomicU64::new(0);
     println!("Installing {} ({})...", model.name, model.size_label());
     let path = download_with_progress(&model, canceled, &downloaded)?;
@@ -427,6 +434,9 @@ impl LocalTranscriber {
 
     fn load_where(selection: &TranscriptionSelection, canceled: &AtomicBool) -> Result<Self> {
         check_canceled(canceled)?;
+        if selection.model == TranscriptionModelId::TinyAsrEnRuUk {
+            return Self::load_tinyasr(selection, canceled);
+        }
         let backend = init_backends()?;
         let preference = device();
         if backend == Backend::Cpu || preference == TranscriptionDevice::Cpu {
@@ -559,7 +569,7 @@ impl LocalTranscriber {
         let mut session = OfflineGgufSession::new(model)?;
         session.limit_auto_languages(&definition, &selection.language);
         let mut transcriber = Self {
-            session,
+            session: Session::Gguf(Box::new(session)),
             selection: selection.clone(),
             options,
             device_label,
@@ -592,6 +602,7 @@ impl LocalTranscriber {
         check_canceled(canceled)?;
         transcriber
             .session
+            .gguf()?
             .probe_stream(&transcriber.options, &path);
         check_canceled(canceled)?;
         // Warm now, so this times the device rather than its first run's
@@ -615,6 +626,7 @@ impl LocalTranscriber {
     fn warm_on_silence_for(&mut self, samples: usize) -> Result<()> {
         let run = |this: &mut Self| {
             this.session
+                .gguf()?
                 .warm(&vec![0.0; samples], &this.options)
                 .map(drop)
                 .wrap_err("transcription failed")
@@ -638,18 +650,23 @@ impl LocalTranscriber {
     }
 
     pub(crate) fn stream_options(&self) -> Option<&transcribe_cpp::StreamOptions> {
-        self.session.stream_options()
+        match &self.session {
+            Session::Gguf(session) => session.stream_options(),
+            Session::TinyAsr(_) => None,
+        }
     }
 
     /// Whether this model's family can stream on some device.
     pub(crate) fn supports_streaming(&self) -> bool {
-        self.session.supports_streaming()
+        matches!(&self.session, Session::Gguf(session) if session.supports_streaming())
     }
 
     /// Re-probes the live stream when Labs › Faster live text or an env
     /// override changed, so the next capture streams with it.
     pub(crate) fn refresh_stream(&mut self) {
-        self.session.refresh_stream(&self.options);
+        if let Session::Gguf(session) = &mut self.session {
+            session.refresh_stream(&self.options);
+        }
     }
 
     /// Silence a live stream of this model hears before it finalizes, the
@@ -668,7 +685,9 @@ impl LocalTranscriber {
     /// Whether this model streams with Parakeet's buffered chunk menus, whose
     /// first-word timestamp lags its audio.
     pub(crate) fn streams_buffered_parakeet(&mut self) -> bool {
-        self.session.streams_buffered_parakeet()
+        self.session
+            .gguf()
+            .is_ok_and(|session| session.streams_buffered_parakeet())
     }
 
     /// The model this transcriber was loaded for.
@@ -683,6 +702,7 @@ impl LocalTranscriber {
         drive: impl FnOnce(&mut transcribe_cpp::Stream<'_>) -> R,
     ) -> transcribe_cpp::Result<R> {
         self.session
+            .gguf()?
             .with_stream(&self.options, stream_options, cancel, drive)
     }
 
@@ -708,11 +728,14 @@ impl LocalTranscriber {
     /// a recording re-sends its prewarm every few seconds, so a long one
     /// keeps that GPU awake until release (#4045).
     pub(crate) fn prewarm(&mut self) -> Result<()> {
+        let Session::Gguf(session) = &self.session else {
+            return Ok(());
+        };
         let discrete_gpu = self
             .gpu
             .as_ref()
             .is_some_and(|gpu| matches!(gpu.device_type, transcribe_cpp::DeviceType::Gpu));
-        if self.session.ran_recently(discrete_gpu) {
+        if session.ran_recently(discrete_gpu) {
             return Ok(());
         }
         let started = Instant::now();
@@ -728,7 +751,9 @@ impl LocalTranscriber {
     /// Transcribes a complete 16 kHz clip, padded as a dictation's clip is:
     /// the minimum duration, then Unified English's trailing silence.
     pub(crate) fn transcribe_clip(&mut self, mut samples: Vec<f32>) -> Result<String> {
-        pad_gguf_samples(&mut samples, Some(self.model_id()));
+        if matches!(self.session, Session::Gguf(_)) {
+            pad_gguf_samples(&mut samples, Some(self.model_id()));
+        }
         self.transcribe(&samples)
     }
 
@@ -744,14 +769,18 @@ impl LocalTranscriber {
             timestamps: self.finest_timestamps,
             ..self.options.clone()
         };
-        match self
-            .session
-            .transcribe_chunked_timed(&samples, &options, self.max_audio_samples)
-        {
+        match self.session.gguf()?.transcribe_chunked_timed(
+            &samples,
+            &options,
+            self.max_audio_samples,
+        ) {
             Err(error) if self.gpu_failed(&error) => {
                 self.recover_on_cpu(&error)?;
-                self.session
-                    .transcribe_chunked_timed(&samples, &options, self.max_audio_samples)
+                self.session.gguf()?.transcribe_chunked_timed(
+                    &samples,
+                    &options,
+                    self.max_audio_samples,
+                )
             }
             result => result,
         }
@@ -988,6 +1017,7 @@ impl LocalTranscriber {
             }
             let transcript = self
                 .session
+                .gguf()?
                 .run(piece, &options)
                 .wrap_err("transcription failed")?;
             let text = transcript.text.trim();
@@ -1021,8 +1051,13 @@ impl LocalTranscriber {
         &mut self,
         samples: &[f32],
     ) -> Result<crate::transcription::Heard> {
+        if let Session::TinyAsr(models) = &self.session {
+            return super::tinyasr::transcribe(models, &self.selection.language, samples)
+                .map(Into::into);
+        }
         let run = |this: &mut Self| {
             this.session
+                .gguf()?
                 .transcribe_chunked(samples, &this.options, this.max_audio_samples)
         };
         match run(self) {

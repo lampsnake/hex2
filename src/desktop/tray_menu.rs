@@ -56,6 +56,8 @@ mod tray {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(crate) enum TrayCommand {
         Show,
+        #[cfg(windows)]
+        Dictate,
         PasteLast,
         /// Labs › Copy dictation audio: the newest kept recording as a file
         /// on the clipboard.
@@ -76,6 +78,8 @@ mod tray {
         pub(crate) fn from_id(id: &str) -> Option<Self> {
             Some(match id {
                 "show" => Self::Show,
+                #[cfg(windows)]
+                "dictate" => Self::Dictate,
                 "paste-last" => Self::PasteLast,
                 "copy-last-dictation-audio" => Self::CopyLastDictationAudio,
                 "update" => Self::Update,
@@ -166,7 +170,14 @@ mod tray {
                 menu.push(TrayItem::action("status", status).enabled(false));
                 menu.push(TrayItem::Separator);
             }
-            menu.push(TrayItem::action("show", tr("Show Hex")));
+            let brand = |label: &str| {
+                if cfg!(windows) {
+                    label.replace("Hex", "Hex 2")
+                } else {
+                    label.to_owned()
+                }
+            };
+            menu.push(TrayItem::action("show", brand(tr("Show Hex"))));
             menu.push(
                 TrayItem::action("paste-last", tr("Paste last dictation")).enabled(self.listening),
             );
@@ -203,6 +214,18 @@ mod tray {
                     tr("Copy last meeting transcript"),
                 ));
             }
+            #[cfg(windows)]
+            menu.push(
+                TrayItem::action(
+                    "dictate",
+                    if self.recording() {
+                        tr("Stop dictation")
+                    } else {
+                        tr("Start dictation")
+                    },
+                )
+                .enabled(self.listening && !self.transcribing()),
+            );
             if !self.models.is_empty() {
                 menu.push(TrayItem::Separator);
                 menu.push(TrayItem::submenu(
@@ -233,8 +256,11 @@ mod tray {
                     TrayItem::action("update", offer.label.clone())
                 }
             }));
-            menu.push(TrayItem::action("toggle", tr("Enable / Disable Hex")));
-            menu.push(TrayItem::action("quit", tr("Quit Hex")));
+            menu.push(TrayItem::action(
+                "toggle",
+                brand(tr("Enable / Disable Hex")),
+            ));
+            menu.push(TrayItem::action("quit", brand(tr("Quit Hex"))));
             menu
         }
     }
@@ -284,6 +310,19 @@ mod tests {
         assert!(model_menu_entries(&settings, false, |_, _| false).is_empty());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn hex2_tray_can_dictate_without_a_shortcut() {
+        let view = TrayView {
+            listening: true,
+            ..Default::default()
+        };
+        assert!(view.menu().iter().any(|item| matches!(
+            item, rune::TrayItem::Action { id, enabled: true, .. } if id == "dictate"
+        )));
+        assert!(TrayCommand::from_id("dictate").is_some());
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn tray_menu_ids_round_trip_and_show_the_state() {
@@ -320,6 +359,8 @@ mod tests {
                 "status",
                 "show",
                 "paste-last",
+                #[cfg(windows)]
+                "dictate",
                 model_id.as_str(),
                 "update",
                 "toggle",

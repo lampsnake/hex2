@@ -285,7 +285,7 @@ mod tests {
                 shift: Some(crate::app_settings::ModifierSide::Either),
                 ..HotkeyModifiers::default()
             },
-            key: Some(HotkeyKey::named("f8")),
+            key: Some(HotkeyKey::named("f6")),
         };
         let mut settings = AppSettings {
             model_switch_other: Some(other(TranscriptionModelId::ParakeetV3, "es")),

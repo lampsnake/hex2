@@ -32,16 +32,16 @@ use crate::desktop::events::{
 use crate::transcription::local_transcriber::LocalTranscriber;
 use crate::transcription::models::{TranscriptionModelId, TranscriptionSelection, validate};
 
-const DEFAULT_MODEL: &str = "parakeet_unified_en";
-const DEFAULT_LANGUAGE: &str = "en";
+const DEFAULT_MODEL: &str = "tinyasr_en_ru_uk";
+const DEFAULT_LANGUAGE: &str = "ru";
 
 #[derive(Parser)]
 #[command(
-    name = "hex",
+    name = "hex2",
     version = crate::VERSION,
     long_version = option_env!("HEX_LOCAL_LONG_VERSION"),
-    about = "Local Hex dictation for Windows",
-    long_about = "Local Hex dictation for Windows.\n\n\
+    about = "Local Hex 2 dictation for Windows",
+    long_about = "Local Hex 2 dictation for Windows.\n\n\
         Control commands (status, dictation, settings, model, window, …) drive the one running \
         Hex over its owner-only pipe and never launch it, except `start` and `restart`. Every \
         one takes --json for a versioned reply (docs/cli.md). Exit codes: 0 done or nothing to \
@@ -171,15 +171,41 @@ pub fn run(shutdown: &'static AtomicBool) -> Result<()> {
         crate::rune_ui::render_app(rune_args.clone()).run();
         return Ok(());
     }
-    let log_dir = crate::app_paths::init_process_logging(shutdown)?;
-    // 2.3.1's updater installed this build into its own folder.
-    if matches!(command, Command::App { .. }) && crate::updater::legacy::take_over() {
+    let log_dir = crate::app_paths::init_process_logging(shutdown).inspect_err(|error| {
+        if matches!(command, Command::App { .. }) {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+            let message: Vec<u16> = format!("Cannot open D:\\Hex2\\profile:\n{error:#}")
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            // SAFETY: both strings are terminated and live through the modal call.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    message.as_ptr(),
+                    windows_sys::w!("Hex 2"),
+                    MB_ICONERROR,
+                );
+            }
+        }
+    })?;
+
+    if !crate::app_paths::is_local_build()
+        && matches!(command, Command::App { .. })
+        && crate::updater::legacy::take_over()
+    {
         return Ok(());
     }
-
     let event_path = log_dir.join("live.ndjson");
     match command {
         Command::App { hidden, .. } => {
+            use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+            // SAFETY: static, NUL-terminated UTF-16 application identifier.
+            let hr =
+                unsafe { SetCurrentProcessExplicitAppUserModelID(windows_sys::w!("anomaly.hex2")) };
+            if hr < 0 {
+                bail!("could not set Hex 2 AppUserModelID: {hr:#x}");
+            }
             detach_from_console();
             leave_install_working_directory();
             crate::windows::rune::open(event_path, shutdown, hidden)

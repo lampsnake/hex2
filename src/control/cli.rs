@@ -734,7 +734,11 @@ fn offline_model(command: ModelCommand) -> u8 {
                     "unverified"
                 },
                 model.name,
-                model_path(&model)?.display()
+                if model.runtime.is_gguf() {
+                    model_path(&model)?.display().to_string()
+                } else {
+                    model.size_label()
+                }
             );
             Ok(())
         }

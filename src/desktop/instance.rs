@@ -35,6 +35,20 @@ fn acquire_in(directory: &Path, name: &str) -> Result<InstanceLock> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn hex2_lock_stays_in_profile_and_fails_closed() {
+        let root = crate::app_paths::support_dir().unwrap();
+        assert_eq!(root, Path::new(r"D:\Hex2\profile"));
+        let name = format!("hex2-test-{}", std::process::id());
+        let lock = acquire(&name).unwrap();
+        let file = root.join(format!("{name}.lock"));
+        assert!(file.is_file());
+        assert!(acquire_in(&file, "listener").is_err());
+        drop(lock);
+        fs::remove_file(file).unwrap();
+    }
+
     #[test]
     fn prevents_two_owners_of_the_same_runtime() {
         let directory =

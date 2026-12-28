@@ -241,7 +241,12 @@ fn lock_state() -> MutexGuard<'static, State> {
 fn loaded_session(state: &mut State) -> Option<&mut VadSession> {
     if matches!(state, State::Unloaded) {
         if !transcription_models::speech_detector_installed() {
-            start_download();
+            // TinyASR carries its own Silero detector.
+            if crate::app_settings::transcription_selection().1.model
+                != transcription_models::TranscriptionModelId::TinyAsrEnRuUk
+            {
+                start_download();
+            }
             return None;
         }
         *state = match transcription_models::speech_detector_path().and_then(|path| load(&path)) {

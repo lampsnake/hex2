@@ -41,6 +41,8 @@ pub(crate) mod speech_detector;
 pub(crate) mod stream;
 pub(crate) mod stream_tuning;
 pub(crate) mod subtitle_credits;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod tinyasr;
 pub(crate) mod transcript;
 
 #[cfg(target_os = "macos")]
@@ -107,6 +109,7 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
+            ModelRuntime::TinyAsr => color_eyre::eyre::bail!("TinyASR requires Windows"),
         }
     }
 
